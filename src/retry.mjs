@@ -1,33 +1,42 @@
-﻿export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Retries an async function with exponential backoff and optional jitter.
- * @param {() => Promise<T>} fn
- * @param {{ retries?: number, baseDelayMs?: number, factor?: number, jitter?: boolean, shouldRetry?: (err: unknown, attempt: number) => boolean }} [options]
- * @returns {Promise<T>}
- */
-export async function retryAsync(fn, options = {}) {
+export async function retry(fn, options = {}) {
+  if (typeof fn !== 'function') throw new TypeError('fn must be a function');
   const {
     retries = 3,
-    baseDelayMs = 100,
+    delayMs = 20,
     factor = 2,
-    jitter = true,
+    maxDelayMs = 1000,
     shouldRetry = () => true,
   } = options;
+  if (!Number.isInteger(retries) || retries < 0) {
+    throw new RangeError('retries must be a non-negative integer');
+  }
 
-  let lastError;
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  let lastErr;
+  for (let attempt = 1; attempt <= retries + 1; attempt++) {
     try {
       return await fn(attempt);
     } catch (err) {
-      lastError = err;
-      if (attempt === retries || !shouldRetry(err, attempt)) {
-        throw err;
-      }
-      const rawDelay = baseDelayMs * Math.pow(factor, attempt);
-      const delay = jitter ? Math.round(rawDelay * (0.5 + Math.random() * 0.5)) : rawDelay;
-      await sleep(delay);
+      lastErr = err;
+      if (attempt > retries || !shouldRetry(err, attempt)) throw err;
+      const wait = Math.min(maxDelayMs, delayMs * factor ** (attempt - 1));
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     }
   }
-  throw lastError;
+  throw lastErr;
+}
+
+export async function withTimeout(promiseOrFn, ms, message = 'Operation timed out') {
+  if (typeof ms !== 'number' || ms <= 0) throw new RangeError('ms must be a positive number');
+  const target = typeof promiseOrFn === 'function' ? promiseOrFn() : promiseOrFn;
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve(target),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
