@@ -1,48 +1,67 @@
-﻿/**
- * Minimal Least-Recently-Used (LRU) cache backed by Map insertion order.
- */
-export class LRUCache {
-  constructor(maxSize = 100) {
-    if (!Number.isInteger(maxSize) || maxSize < 1) {
-      throw new RangeError('maxSize must be a positive integer');
+export function createLRUCache(maxSize, { ttlMs = 0 } = {}) {
+  if (!Number.isInteger(maxSize) || maxSize <= 0) {
+    throw new RangeError("maxSize must be a positive integer");
+  }
+  if (typeof ttlMs !== "number" || ttlMs < 0) {
+    throw new RangeError("ttlMs must be a non-negative number");
+  }
+
+  const store = new Map();
+
+  function isExpired(entry) {
+    return ttlMs > 0 && Date.now() >= entry.expiresAt;
+  }
+
+  function get(key) {
+    const entry = store.get(key);
+    if (!entry) return undefined;
+    if (isExpired(entry)) {
+      store.delete(key);
+      return undefined;
     }
-    this.maxSize = maxSize;
-    this.map = new Map();
+    store.delete(key);
+    store.set(key, entry);
+    return entry.value;
   }
 
-  get size() {
-    return this.map.size;
-  }
-
-  has(key) {
-    return this.map.has(key);
-  }
-
-  get(key) {
-    if (!this.map.has(key)) return undefined;
-    const value = this.map.get(key);
-    // Refresh recency by re-inserting at the end
-    this.map.delete(key);
-    this.map.set(key, value);
-    return value;
-  }
-
-  set(key, value) {
-    if (this.map.has(key)) {
-      this.map.delete(key);
-    } else if (this.map.size >= this.maxSize) {
-      const oldestKey = this.map.keys().next().value;
-      this.map.delete(oldestKey);
+  function set(key, value) {
+    if (store.has(key)) store.delete(key);
+    store.set(key, {
+      value,
+      expiresAt: ttlMs > 0 ? Date.now() + ttlMs : Infinity,
+    });
+    if (store.size > maxSize) {
+      const oldestKey = store.keys().next().value;
+      store.delete(oldestKey);
     }
-    this.map.set(key, value);
-    return this;
   }
 
-  delete(key) {
-    return this.map.delete(key);
+  function has(key) {
+    const entry = store.get(key);
+    if (!entry) return false;
+    if (isExpired(entry)) {
+      store.delete(key);
+      return false;
+    }
+    return true;
   }
 
-  clear() {
-    this.map.clear();
+  function del(key) {
+    return store.delete(key);
   }
+
+  function clear() {
+    store.clear();
+  }
+
+  return {
+    get,
+    set,
+    has,
+    delete: del,
+    clear,
+    get size() {
+      return store.size;
+    },
+  };
 }
